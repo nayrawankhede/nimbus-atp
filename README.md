@@ -103,7 +103,7 @@ The app opens at **http://localhost:8501**. If that port is busy, Streamlit pick
 
 To stop the app, press **Ctrl+C** in the terminal.
 
-> The Kaggle CSV is **not** in the repository (it is 34 MB and git-ignored). Everything else works without it. See [Importing a Kaggle day](#importing-a-kaggle-day) to add it.
+> The Kaggle dataset (34 MB) is included in the repository, so the Kaggle import works straight after cloning.
 
 ---
 
@@ -302,7 +302,9 @@ Each draw is clipped to the range 2 min to 3 × the mean.
 
 ## Importing a Kaggle day
 
-The Kaggle import is optional. To enable it, download the dataset (34 MB) into `data/raw/kaggle_it_support_tickets/`:
+The dataset is included in the repository at `data/raw/kaggle_it_support_tickets/synthetic_it_support_tickets.csv` (34 MB, 100,000 tickets), so no download is needed.
+
+If the file is missing (for example in a copy made without it), download it again:
 
 ```bash
 curl -L -o archive.zip https://www.kaggle.com/api/v1/datasets/download/ahsanneural/synthetic-it-support-tickets
@@ -507,7 +509,7 @@ nimbus-atp/
 │   ├── excel_io.py            Workbook load/save with validation
 │   ├── kaggle_import.py       Kaggle day-slice importer
 │   ├── samples/               Committed demo workbooks
-│   └── raw/                   Kaggle CSV goes here (git-ignored)
+│   └── raw/                   Kaggle dataset (CSV, read-only)
 ├── ui/
 │   ├── queue_view.py          Builds the player payload and embeds it
 │   ├── components/queue_view/player.html   HTML5/JS animated player (no external libraries)
@@ -546,7 +548,7 @@ The suite (181 tests, a few seconds) covers:
 | Problem | Fix |
 |---|---|
 | "Port 8501 is already in use", or the app opens on 8502 | Another copy of the app is running. Stop it with Ctrl+C in its terminal, or use the URL that is printed. |
-| The "Import a Kaggle day" section says the CSV was not found | Download the dataset as in [Importing a Kaggle day](#importing-a-kaggle-day). Everything else works without it. |
+| The "Import a Kaggle day" section says the CSV was not found | The CSV is missing from `data/raw/kaggle_it_support_tickets/`. Run `git pull`, or download it as in [Importing a Kaggle day](#importing-a-kaggle-day). Everything else works without it. |
 | My new algorithm doesn't appear | Click **Reload algorithms**. Check that the file name doesn't start with `_` and that the class has a unique `name`. Errors appear in red in the sidebar. |
 | An uploaded workbook won't load | Read the listed errors. They name the sheet, column and row. Comparing with a downloaded workbook usually shows the difference. |
 | The Compare tab says results are out of date | A setting changed after the run. Click **Run comparison** again. |
@@ -569,6 +571,6 @@ The suite (181 tests, a few seconds) covers:
 
 ## Credits
 
-- **Kaggle data:** "Synthetic IT Support Tickets" by Muhammad Ahsan, Kaggle, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The CSV is not redistributed in this repository. `data/samples/kaggle_typical_day.xlsx` is derived from it, with synthesised handle times and agents.
+- **Kaggle data:** "Synthetic IT Support Tickets" by Muhammad Ahsan, Kaggle, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The CSV is redistributed unchanged in `data/raw/kaggle_it_support_tickets/` under that licence. `data/samples/kaggle_typical_day.xlsx` is derived from it, with synthesised handle times and agents.
 - **Theme palettes:** Tokyo Night (enkia), Night Owl (Sarah Drasner), SynthWave '84 (Robb Owen).
 - **AI usage:** Claude (Anthropic) was used for the design, framework, built-in algorithms, plugin kit and documentation.

@@ -2,7 +2,6 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-data/raw/**/*.csv
 .streamlit/secrets.toml
 .DS_Store
 *.zip
