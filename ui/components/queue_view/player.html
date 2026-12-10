@@ -185,6 +185,14 @@
   const EV = (DATA && DATA.events) || [];
   const SLA = meta.sla || {};
   const NTICKETS = Object.keys(TK).length;
+  // QUEUE events hold the first MAX_CARDS ids (q) and the full length (n); older payloads hold every id.
+  function qLen(e) { return e.n != null ? e.n : (e.q ? e.q.length : 0); }
+  // still waiting at event index i, even if beyond the ids sent (tickets[tid].qs = [[in, out|null], ...])
+  function inQueue(tid, i) {
+    const spans = (TK[tid] && TK[tid].qs) || [];
+    for (let k = 0; k < spans.length; k++) if (spans[k][0] <= i && (spans[k][1] == null || i < spans[k][1])) return true;
+    return false;
+  }
 
   if (meta.failed) {
     const b = $("banner");
@@ -202,13 +210,13 @@
   const tEnd = Math.max(meta.end_time || 0, EV.length ? EV[EV.length - 1].t : 0, t0);
   const states = [];
   (function () {
-    let q = [], done = 0;
+    let q = [], qn = 0, done = 0;
     const st = AG.map(() => "off"), tk = AG.map(() => null);
-    states.push({ t: t0, q: q, st: st.slice(), tk: tk.slice(), done: 0, ev: -1 });
+    states.push({ t: t0, q: q, qn: 0, st: st.slice(), tk: tk.slice(), done: 0, ev: -1 });
     EV.forEach((e, i) => {
       const ai = e.aid != null && e.aid in aIndex ? aIndex[e.aid] : -1;
       switch (e.k) {
-        case "QUEUE": q = e.q || []; break;
+        case "QUEUE": q = e.q || []; qn = qLen(e); break;
         case "SHIFT_START": if (ai >= 0) st[ai] = "idle"; break;
         case "START": if (ai >= 0) { st[ai] = "busy"; tk[ai] = e.tid; } break;
         case "FINISH":
@@ -218,7 +226,7 @@
         case "ABSENCE_END": if (ai >= 0 && (st[ai] === "break" || st[ai] === "logoff")) st[ai] = "idle"; break;
         case "SHIFT_END": if (ai >= 0) { st[ai] = "off"; tk[ai] = null; } break;
       }
-      states.push({ t: e.t, q: q, st: st.slice(), tk: tk.slice(), done: done, ev: i });
+      states.push({ t: e.t, q: q, qn: qn, st: st.slice(), tk: tk.slice(), done: done, ev: i });
     });
   })();
   const LAST = states.length - 1;
@@ -325,7 +333,8 @@
   function locate(tid, s, qmap, shown) {
     for (let a = 0; a < s.tk.length; a++) if (s.tk[a] === tid) return { type: "desk", a: a };
     const qi = qmap[tid];
-    if (qi != null) return qi < shown ? { type: "q", i: qi } : { type: "over" };
+    if (qi != null && qi < shown) return { type: "q", i: qi };
+    if (qi != null || inQueue(tid, s.ev)) return { type: "over" };
     if (finishIdx[tid] != null && finishIdx[tid] <= s.ev) return { type: "done" };
     return { type: "none" };
   }
@@ -360,8 +369,8 @@
     animate = animate && motion && prev !== null;
     stage.classList.toggle("nomotion", !animate);
 
-    const qmap = qIndexMap(s), shown = shownCount(s.q.length);
-    const pmap = prev ? qIndexMap(prev) : null, pshown = prev ? shownCount(prev.q.length) : 0;
+    const qmap = qIndexMap(s), shown = shownCount(s.qn);
+    const pmap = prev ? qIndexMap(prev) : null, pshown = prev ? shownCount(prev.qn) : 0;
 
     // targets: visible tickets in the new state
     const want = {};
@@ -386,7 +395,7 @@
         let origin = posOf(from, pshown), scale = 1;
         if (!origin || from.type === "q" || from.type === "desk") {
           // brand new (or not yet queued): drop in at the queue tail / its slot
-          origin = loc.type === "q" ? { x: target.x, y: target.y - 26 } : slotXY(Math.min(s.q.length, Math.max(shown, 0)));
+          origin = loc.type === "q" ? { x: target.x, y: target.y - 26 } : slotXY(Math.min(s.qn, Math.max(shown, 0)));
           if (loc.type !== "q" && origin.y + L.ch > L.mainH) origin = slotXY(0);
           scale = 0.85;
         } else if (from.type === "done") { scale = 0.7; }
@@ -419,14 +428,14 @@
     });
 
     // "+k more"
-    const extra = s.q.length - shown;
+    const extra = s.qn - shown;
     if (extra > 0) {
       const p = slotXY(shown);
       moreEl.style.display = "flex"; moreEl.style.transform = tf(p); moreEl.textContent = "+" + extra + " more";
     } else moreEl.style.display = "none";
-    $("qempty").style.display = s.q.length ? "none" : "block";
+    $("qempty").style.display = s.qn ? "none" : "block";
     $("qempty").textContent = NTICKETS ? "Queue is empty" : "No tickets in this run";
-    $("qsub").textContent = s.q.length ? "(" + s.q.length + " waiting)" : "";
+    $("qsub").textContent = s.qn ? "(" + s.qn + " waiting)" : "";
 
     // desks
     let busy = 0;
@@ -443,7 +452,7 @@
     });
 
     // counters and tray
-    $("cWait").textContent = s.q.length;
+    $("cWait").textContent = s.qn;
     $("cProg").textContent = busy;
     $("cDone").textContent = s.done;
     const tc = $("tcount");
@@ -474,7 +483,7 @@
       case "ARRIVE": return head + " · " + at + e.tid + " arrives";
       case "START": return head + " · " + at + who + " picks up " + e.tid;
       case "FINISH": return head + " · " + at + who + " finishes " + e.tid;
-      case "QUEUE": return head + " · " + at + "queue reordered (" + (e.q ? e.q.length : 0) + ")";
+      case "QUEUE": return head + " · " + at + "queue reordered (" + qLen(e) + ")";
       case "ABSENCE_START": return head + " · " + at + who + (e.d === "logoff" ? " logs off" : " goes on break");
       case "ABSENCE_END": return head + " · " + at + who + (e.d === "logoff" ? " log-off ends" : " back from break");
       case "SHIFT_START": return head + " · " + at + who + " starts shift";

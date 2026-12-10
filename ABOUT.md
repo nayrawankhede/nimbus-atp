@@ -135,9 +135,9 @@ We did not "vibe code" this project. We followed a proper AI software developmen
 3. **Plan**, broken into 17 small tasks ([docs/03](docs/03-nimbusdesk-queue-simulator-plan.md))
 4. **Build**, one task at a time
 5. **Review**, after every task
-6. **Test and ship**, with all 181 automated tests passing
+6. **Test and ship**, with all 211 automated tests passing
 
-AI wrote most of the code, tests and documentation, and helped us brainstorm. We decided the problem framing and assumptions, chose the service criteria and their weights, chose the data and test days, and approved every step. We checked the work with 181 automated tests, golden baselines that lock every algorithm's score on our sample days, a review after every build step, and by checking every reported number in the running app.
+AI wrote most of the code, tests and documentation, and helped us brainstorm. We decided the problem framing and assumptions, chose the service criteria and their weights, chose the data and test days, and approved every step. We checked the work with 211 automated tests, golden baselines that lock every algorithm's score on our sample days, a review after every build step, and by checking every reported number in the running app.
 
 **Tech stack:** Python, Streamlit (the app), Plotly (charts), an HTML5/JavaScript animated player, pandas and openpyxl (Excel), NumPy (data generation), pytest (tests). It runs fully offline on a laptop.
 
@@ -151,7 +151,7 @@ AI wrote most of the code, tests and documentation, and helped us brainstorm. We
 | Team | Group 12 |
 | Algorithms | 5 built-in, plus a plug-in template for more |
 | Test days | 2 normal days, 5 edge cases, 1 real Kaggle day |
-| Automated tests | 181 |
+| Automated tests | 211 |
 | Data | Generated, Excel, or a real day from 100,000 Kaggle tickets |
 | Runs on | Any laptop with Python 3.9+, fully offline |
 
