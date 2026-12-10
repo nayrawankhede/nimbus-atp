@@ -16,9 +16,14 @@ class PriorityAging(QueueAlgorithm):
         super().__init__(sla, **params)
         self._q = []
 
+    # Scores are floats, so two scores that are equal on paper can differ by ~1e-13
+    # and skip the documented tie-break (urgency rank, arrival, id). Rounding well
+    # above that noise and well below any real score gap restores the exact ties.
+    SCORE_DECIMALS = 9
+
     def _key(self, t: Ticket, now: float) -> tuple:
         score = self.WEIGHTS[t.urgency] + (now - t.arrival_time) * self.p["aging_rate"]
-        return (-score, URGENCY_RANK[t.urgency], t.arrival_time, t.ticket_id)
+        return (-round(score, self.SCORE_DECIMALS), URGENCY_RANK[t.urgency], t.arrival_time, t.ticket_id)
 
     def add_ticket(self, ticket: Ticket, now: float) -> None:
         self._q.append(ticket)

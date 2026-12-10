@@ -9,6 +9,9 @@ from pathlib import Path
 from algorithms.base import ParamSpec, QueueAlgorithm
 
 _EXCLUDED = {"base.py", "registry.py", "__init__.py"}
+# Anchored to this file, not the current directory: a bare Path("algorithms") silently
+# finds nothing (no error) whenever the process is started from anywhere but the repo root.
+_DEFAULT_FOLDER = Path(__file__).resolve().parent
 
 
 @dataclass
@@ -49,7 +52,7 @@ def _metadata_problem(cls) -> str:
     return ""
 
 
-def discover_algorithms(folder: Path = Path("algorithms")) -> tuple:
+def discover_algorithms(folder: Path = _DEFAULT_FOLDER) -> tuple:
     """Load every plugin file in `folder`; return ({name: class}, [PluginError])."""
     algos = {}
     origin = {}

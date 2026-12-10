@@ -108,6 +108,8 @@ params = [
 
 `ParamSpec(name, type, default, min, max, help)`: `type` is `"float"` or `"int"`; keep `min <= default <= max`; `help` is shown next to the input.
 
+The base class validates what it is given: an unknown parameter name, a non-number (including `None`, a string or a bool), NaN/inf, a fractional `int`, or a value outside `[min, max]` raises `PluginContractError` when the algorithm is constructed, instead of being accepted silently.
+
 Read the chosen values from `self.p`, which the base class fills with the defaults and then any values the user picked:
 
 ```python
