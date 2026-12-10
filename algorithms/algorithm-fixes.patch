@@ -1,0 +1,302 @@
+diff -ruN -x __pycache__ a/nimbus-atp-main/algorithms/base.py b/nimbus-atp-main/algorithms/base.py
+--- a/nimbus-atp-main/algorithms/base.py	2026-12-10 08:06:03.000000000 +0000
++++ b/nimbus-atp-main/algorithms/base.py	2026-12-10 08:24:46.289762580 +0000
+@@ -1,6 +1,9 @@
+ from __future__ import annotations
+ 
+ import heapq
++import itertools
++import math
++import numbers
+ from abc import ABC, abstractmethod
+ from dataclasses import dataclass
+ from typing import Optional
+@@ -25,12 +28,47 @@
+ class QueueAlgorithm(ABC):
+     name: str = ""
+     description: str = ""
+-    params: list = []
++    params: tuple = ()  # immutable default: a shared mutable list would leak between subclasses
+ 
+     def __init__(self, sla: dict, **params):
+         self.sla = sla
+-        self.p = {spec.name: spec.default for spec in self.params}
+-        self.p.update(params)
++        self.p = self._resolve_params(params)
++
++    @classmethod
++    def _resolve_params(cls, given: dict) -> dict:
++        """Defaults overlaid with `given`, checked against the declared ParamSpecs.
++
++        Unknown names, non-numbers (bool, str, None), NaN/inf, fractional ints and
++        out-of-range values raise PluginContractError instead of silently corrupting
++        every later scoring decision.
++        """
++        specs = {spec.name: spec for spec in cls.params}
++        resolved = {name: spec.default for name, spec in specs.items()}
++        for name, value in given.items():
++            spec = specs.get(name)
++            if spec is None:
++                known = ", ".join(sorted(specs)) or "none"
++                raise PluginContractError(
++                    "%s: unknown parameter %r (declared parameters: %s)" % (cls.__name__, name, known))
++            if isinstance(value, bool) or not isinstance(value, numbers.Real):
++                raise PluginContractError(
++                    "%s: parameter %r must be a number, got %r" % (cls.__name__, name, value))
++            if not math.isfinite(value):
++                raise PluginContractError(
++                    "%s: parameter %r must be finite, got %r" % (cls.__name__, name, value))
++            if spec.type == "int":
++                if value != int(value):
++                    raise PluginContractError(
++                        "%s: parameter %r must be a whole number, got %r" % (cls.__name__, name, value))
++                value = int(value)
++            else:
++                value = float(value)
++            if not spec.min <= value <= spec.max:
++                raise PluginContractError(
++                    "%s: parameter %r = %r is outside its allowed range [%r, %r]"
++                    % (cls.__name__, name, value, spec.min, spec.max))
++            resolved[name] = value
++        return resolved
+ 
+     @abstractmethod
+     def add_ticket(self, ticket: Ticket, now: float) -> None:
+@@ -49,32 +87,42 @@
+     """Shared heap logic for algorithms whose sort key never changes over time.
+ 
+     Subclasses implement _key(ticket) returning a tuple that ends in the
+-    ticket id (ids are unique, so the Ticket itself is never compared).
++    ticket id. Heap items are (key, seq, ticket): `seq` is a unique insertion
++    counter, so two items with equal keys never fall through to comparing the
++    (unorderable) Ticket objects.
+     """
+ 
+     def __init__(self, sla: dict, **params):
+         super().__init__(sla, **params)
+         self._h = []
++        self._seq = itertools.count()
+ 
+     @abstractmethod
+     def _key(self, ticket: Ticket) -> tuple:
+         ...
+ 
+     def add_ticket(self, ticket: Ticket, now: float) -> None:
+-        heapq.heappush(self._h, (self._key(ticket), ticket))
++        heapq.heappush(self._h, (self._key(ticket), next(self._seq), ticket))
+ 
+     def next_ticket(self, agent: Agent, now: float) -> Optional[Ticket]:
+         skipped = []
+         found = None
+-        while self._h:
+-            item = heapq.heappop(self._h)
+-            if agent.can_handle(item[1].category):
+-                found = item[1]
+-                break
+-            skipped.append(item)
+-        for item in skipped:
+-            heapq.heappush(self._h, item)
++        try:
++            while self._h:
++                item = heapq.heappop(self._h)
++                try:
++                    ok = agent.can_handle(item[2].category)
++                except BaseException:
++                    skipped.append(item)  # never lose a ticket if the check itself fails
++                    raise
++                if ok:
++                    found = item[2]
++                    break
++                skipped.append(item)
++        finally:
++            for item in skipped:
++                heapq.heappush(self._h, item)
+         return found
+ 
+     def queue_snapshot(self, now: float) -> list:
+-        return [t for _, t in sorted(self._h, key=lambda item: item[0])]
++        return [item[2] for item in sorted(self._h, key=lambda item: (item[0], item[1]))]
+diff -ruN -x __pycache__ a/nimbus-atp-main/algorithms/fifo.py b/nimbus-atp-main/algorithms/fifo.py
+--- a/nimbus-atp-main/algorithms/fifo.py	2026-12-10 08:06:03.000000000 +0000
++++ b/nimbus-atp-main/algorithms/fifo.py	2026-12-10 08:24:46.289770419 +0000
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+ import bisect
++import itertools
+ from typing import Optional
+ 
+ from algorithms.base import QueueAlgorithm
+@@ -13,17 +14,18 @@
+ 
+     def __init__(self, sla: dict, **params):
+         super().__init__(sla, **params)
+-        self._q = []
++        self._q = []  # sorted (arrival_time, ticket_id, seq, ticket)
++        self._seq = itertools.count()  # unique, so equal keys never compare Ticket objects
+ 
+     def add_ticket(self, ticket: Ticket, now: float) -> None:
+-        bisect.insort(self._q, (ticket.arrival_time, ticket.ticket_id, ticket))
++        bisect.insort(self._q, (ticket.arrival_time, ticket.ticket_id, next(self._seq), ticket))
+ 
+     def next_ticket(self, agent: Agent, now: float) -> Optional[Ticket]:
+-        for i, (_, _, t) in enumerate(self._q):
++        for i, (_, _, _, t) in enumerate(self._q):
+             if agent.can_handle(t.category):
+                 del self._q[i]
+                 return t
+         return None
+ 
+     def queue_snapshot(self, now: float) -> list:
+-        return [t for _, _, t in self._q]
++        return [t for _, _, _, t in self._q]
+diff -ruN -x __pycache__ a/nimbus-atp-main/algorithms/priority_aging.py b/nimbus-atp-main/algorithms/priority_aging.py
+--- a/nimbus-atp-main/algorithms/priority_aging.py	2026-12-10 08:06:03.000000000 +0000
++++ b/nimbus-atp-main/algorithms/priority_aging.py	2026-12-10 08:24:46.289778294 +0000
+@@ -16,9 +16,14 @@
+         super().__init__(sla, **params)
+         self._q = []
+ 
++    # Scores are floats, so two scores that are equal on paper can differ by ~1e-13
++    # and skip the documented tie-break (urgency rank, arrival, id). Rounding well
++    # above that noise and well below any real score gap restores the exact ties.
++    SCORE_DECIMALS = 9
++
+     def _key(self, t: Ticket, now: float) -> tuple:
+         score = self.WEIGHTS[t.urgency] + (now - t.arrival_time) * self.p["aging_rate"]
+-        return (-score, URGENCY_RANK[t.urgency], t.arrival_time, t.ticket_id)
++        return (-round(score, self.SCORE_DECIMALS), URGENCY_RANK[t.urgency], t.arrival_time, t.ticket_id)
+ 
+     def add_ticket(self, ticket: Ticket, now: float) -> None:
+         self._q.append(ticket)
+diff -ruN -x __pycache__ a/nimbus-atp-main/algorithms/registry.py b/nimbus-atp-main/algorithms/registry.py
+--- a/nimbus-atp-main/algorithms/registry.py	2026-12-10 08:06:03.000000000 +0000
++++ b/nimbus-atp-main/algorithms/registry.py	2026-12-10 08:24:46.289787658 +0000
+@@ -9,6 +9,9 @@
+ from algorithms.base import ParamSpec, QueueAlgorithm
+ 
+ _EXCLUDED = {"base.py", "registry.py", "__init__.py"}
++# Anchored to this file, not the current directory: a bare Path("algorithms") silently
++# finds nothing (no error) whenever the process is started from anywhere but the repo root.
++_DEFAULT_FOLDER = Path(__file__).resolve().parent
+ 
+ 
+ @dataclass
+@@ -49,7 +52,7 @@
+     return ""
+ 
+ 
+-def discover_algorithms(folder: Path = Path("algorithms")) -> tuple:
++def discover_algorithms(folder: Path = _DEFAULT_FOLDER) -> tuple:
+     """Load every plugin file in `folder`; return ({name: class}, [PluginError])."""
+     algos = {}
+     origin = {}
+diff -ruN -x __pycache__ a/nimbus-atp-main/docs/algorithms/priority_aging.md b/nimbus-atp-main/docs/algorithms/priority_aging.md
+--- a/nimbus-atp-main/docs/algorithms/priority_aging.md	2026-12-10 08:06:03.000000000 +0000
++++ b/nimbus-atp-main/docs/algorithms/priority_aging.md	2026-12-10 08:24:46.303984074 +0000
+@@ -1,7 +1,7 @@
+ # Priority with Aging
+ 
+ ## Idea
+-Strict Priority, but waiting tickets slowly gain importance so that nobody starves. Score = weight + waiting minutes x aging_rate. Weights: Critical 1000, High 300, Medium 100, Low 0. Default aging_rate is 2.0 points per minute. The highest score wins; ties go to urgency rank, then arrival, then ticket id.
++Strict Priority, but waiting tickets slowly gain importance so that nobody starves. Score = weight + waiting minutes x aging_rate. Weights: Critical 1000, High 300, Medium 100, Low 0. Default aging_rate is 2.0 points per minute. The highest score wins; ties go to urgency rank, then arrival, then ticket id. Scores are rounded to 9 decimals before comparing, so float noise (~1e-13) cannot break an exact tie.
+ 
+ Like every built-in algorithm, it skips to the first ticket the agent can handle in its own order (skill routing, A14).
+ 
+diff -ruN -x __pycache__ a/nimbus-atp-main/docs/plugin_guide.md b/nimbus-atp-main/docs/plugin_guide.md
+--- a/nimbus-atp-main/docs/plugin_guide.md	2026-12-10 08:06:03.000000000 +0000
++++ b/nimbus-atp-main/docs/plugin_guide.md	2026-12-10 08:24:46.304010802 +0000
+@@ -108,6 +108,8 @@
+ 
+ `ParamSpec(name, type, default, min, max, help)`: `type` is `"float"` or `"int"`; keep `min <= default <= max`; `help` is shown next to the input.
+ 
++The base class validates what it is given: an unknown parameter name, a non-number (including `None`, a string or a bool), NaN/inf, a fractional `int`, or a value outside `[min, max]` raises `PluginContractError` when the algorithm is constructed, instead of being accepted silently.
++
+ Read the chosen values from `self.p`, which the base class fills with the defaults and then any values the user picked:
+ 
+ ```python
+diff -ruN -x __pycache__ a/nimbus-atp-main/tests/test_algorithms.py b/nimbus-atp-main/tests/test_algorithms.py
+--- a/nimbus-atp-main/tests/test_algorithms.py	2026-12-10 08:06:03.000000000 +0000
++++ b/nimbus-atp-main/tests/test_algorithms.py	2026-12-10 08:24:46.304242083 +0000
+@@ -59,3 +59,81 @@
+     assert a.next_ticket(bug_only, 60).ticket_id == "B"
+     assert a.next_ticket(bug_only, 60) is None
+     assert [t.ticket_id for t in a.queue_snapshot(60)] == ["S"]
++
++
++# ---- regression tests for bugs found in the algorithm review -----------------------------
++
++import subprocess
++import sys
++from pathlib import Path
++
++from algorithms.base import PluginContractError
++from algorithms.registry import discover_algorithms
++
++
++@pytest.mark.parametrize("cls", [FIFO, StrictPriority, SlaEdf, ShortestJobFirst])
++def test_equal_keys_do_not_crash_on_unorderable_tickets(cls):
++    # Two different tickets whose sort keys tie exactly used to raise
++    # "TypeError: '<' not supported between instances of 'Ticket' and 'Ticket'".
++    a = cls(DEFAULT_SLA)
++    a.add_ticket(make_ticket("X", 1, "Low", "bug", 5), 1)
++    a.add_ticket(make_ticket("X", 1, "Low", "other", 5), 1)
++    assert [t.category for t in a.queue_snapshot(1)] == ["bug", "other"]  # insertion order breaks the tie
++    assert a.next_ticket(make_agent(), 1).category == "bug"
++
++
++def test_heap_keeps_every_ticket_if_can_handle_raises():
++    class Exploding:
++        calls = 0
++
++        def can_handle(self, category):
++            Exploding.calls += 1
++            if Exploding.calls == 2:
++                raise RuntimeError("boom")
++            return False
++
++    a = load(ShortestJobFirst(DEFAULT_SLA), [make_ticket("T%d" % i, i, "Low", "bug", i + 1) for i in range(4)])
++    with pytest.raises(RuntimeError):
++        a.next_ticket(Exploding(), 10)
++    assert sorted(t.ticket_id for t in a.queue_snapshot(10)) == ["T0", "T1", "T2", "T3"]
++
++
++def test_aging_exact_tie_goes_to_higher_urgency_despite_float_noise():
++    # rate 0.1: a Low that arrived at 0 and a High that arrived at 3000 have exactly equal
++    # scores on paper at every later `now` (High = 300 + 0.1*(now-3000), Low = 0.1*now).
++    # Raw floats differ by ~1e-13 (e.g. 300.66 vs 300.65999999999997) and used to hand
++    # the tie to the Low ticket instead of the documented higher-urgency tie-break.
++    for now in (3006.6, 3008.8, 3016.5, 3024.2):
++        a = PriorityAging(DEFAULT_SLA, aging_rate=0.1)
++        a.add_ticket(make_ticket("L", 0.0, "Low"), now)
++        a.add_ticket(make_ticket("H", 3000.0, "High"), now)
++        assert a.queue_snapshot(now)[0].ticket_id == "H", now
++        assert a.next_ticket(make_agent(), now).ticket_id == "H", now
++
++
++@pytest.mark.parametrize("bad", [-5, 999, None, "2", float("nan"), float("inf"), True])
++def test_aging_rate_rejects_invalid_values(bad):
++    with pytest.raises(PluginContractError):
++        PriorityAging(DEFAULT_SLA, aging_rate=bad)
++
++
++def test_unknown_parameter_name_rejected():
++    with pytest.raises(PluginContractError):
++        PriorityAging(DEFAULT_SLA, agingrate=9)  # typo must not be silently ignored
++    with pytest.raises(PluginContractError):
++        FIFO(DEFAULT_SLA, anything=1)
++
++
++def test_valid_parameters_still_accepted_and_coerced():
++    assert PriorityAging(DEFAULT_SLA, aging_rate=0).p["aging_rate"] == 0.0
++    assert PriorityAging(DEFAULT_SLA, aging_rate=50).p["aging_rate"] == 50.0
++    assert PriorityAging(DEFAULT_SLA).p == {"aging_rate": 2.0}
++
++
++def test_discovery_does_not_depend_on_current_directory(tmp_path):
++    root = Path(__file__).resolve().parents[1]
++    code = ("import sys; sys.path.insert(0, %r); "
++            "from algorithms.registry import discover_algorithms; "
++            "a, e = discover_algorithms(); print(len(a), len(e))" % str(root))
++    out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True)
++    assert out.stdout.split() == ["5", "0"], out.stdout + out.stderr
