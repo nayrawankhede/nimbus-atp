@@ -261,7 +261,7 @@ Expected: FAIL with `ModuleNotFoundError`.
 Run: `.venv/bin/python -m pytest tests/test_models.py tests/test_algorithms.py -v`
 Expected: all PASS.
 
-- [ ] **Step 6: Commit** — `git add .gitignore user_req.md "ATP PROBLEM Requirements.docx" requirements.txt pytest.ini engine algorithms tests && git commit -m "feat: models, QueueAlgorithm base and five built-in algorithms"`
+- [ ] **Step 6: Commit** — `git add .gitignore user_req.md "atp-problem-requirements.docx" requirements.txt pytest.ini engine algorithms tests && git commit -m "feat: models, QueueAlgorithm base and five built-in algorithms"`
 
 ---
 

@@ -130,7 +130,7 @@ We left out customers giving up or cancelling, re-opened or duplicate tickets, a
 
 We did not "vibe code" this project. We followed a proper AI software development life cycle using Claude Code (Anthropic's Claude):
 
-1. **Requirements**, agreed in writing ([docs/01](docs/01.nimbusdesk-queue-simulator-requirements.md))
+1. **Requirements**, agreed in writing ([docs/01](docs/01-nimbusdesk-queue-simulator-requirements.md))
 2. **Design spec**, reviewed and approved ([docs/02](docs/02-nimbusdesk-queue-simulator-design.md))
 3. **Plan**, broken into 17 small tasks ([docs/03](docs/03-nimbusdesk-queue-simulator-plan.md))
 4. **Build**, one task at a time
@@ -159,6 +159,8 @@ AI wrote most of the code, tests and documentation, and helped us brainstorm. We
 
 - [README](README.md): how to install and use the app, every feature, data formats and metrics
 - [Results summary](docs/results_summary.md): every algorithm on every sample day
+- [Algorithm guide](docs/algorithm_guide.md): when to use each algorithm
+- [Assumptions](docs/assumptions.md): what every simulation run takes as given
 - [Algorithm pseudocode and flowcharts](docs/algorithms/)
 - [Plugin guide](docs/plugin_guide.md): write your own algorithm
 

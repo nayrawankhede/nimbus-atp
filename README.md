@@ -564,9 +564,12 @@ The suite (211 tests, a few seconds) covers:
 
 | Document | Contents |
 |---|---|
-| [docs/01.nimbusdesk-queue-simulator-requirements.md](docs/01.nimbusdesk-queue-simulator-requirements.md) | Requirements |
+| [docs/01-nimbusdesk-queue-simulator-requirements.md](docs/01-nimbusdesk-queue-simulator-requirements.md) | Requirements |
 | [docs/02-nimbusdesk-queue-simulator-design.md](docs/02-nimbusdesk-queue-simulator-design.md) | Design, simulation rules and decisions |
+| [docs/atp-problem-requirements.docx](docs/atp-problem-requirements.docx) | The original course brief |
 | [docs/03-nimbusdesk-queue-simulator-plan.md](docs/03-nimbusdesk-queue-simulator-plan.md) | Implementation plan |
+| [docs/algorithm_guide.md](docs/algorithm_guide.md) | When to use each algorithm, with its scores on every sample day |
+| [docs/assumptions.md](docs/assumptions.md) | The simplifications every simulation run relies on |
 | [docs/algorithms/](docs/algorithms/) | Pseudocode and flowcharts for each algorithm |
 | [docs/flowcharts/](docs/flowcharts/) | Starvation-flood and simulation-engine flowcharts, and the algorithm slides |
 | [docs/plugin_guide.md](docs/plugin_guide.md) | How to write a queue algorithm plugin |
