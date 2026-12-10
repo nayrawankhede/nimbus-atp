@@ -23,9 +23,34 @@ def _natural_key(agent_id: str) -> list:
     return [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", str(agent_id))]
 
 
+def _queue_spans(events: list) -> dict:
+    """ticket_id -> [[first event index in the queue, first index out of it (None if never)], ...].
+
+    Lets the player tell "still waiting, beyond the cards drawn" from "not in the queue"
+    without every QUEUE event carrying the whole queue.
+    """
+    spans, inside = {}, set()
+    for i, e in enumerate(events):
+        if e.kind != QUEUE:
+            continue
+        now = set(e.queue or [])
+        for tid in now - inside:
+            spans.setdefault(tid, []).append([i, None])
+        for tid in inside - now:
+            spans[tid][-1][1] = i
+        inside = now
+    return spans
+
+
 def build_payload(result: SimResult, sla: dict) -> dict:
-    """Turn a SimResult into the JSON-safe dict the player consumes."""
+    """Turn a SimResult into the JSON-safe dict the player consumes.
+
+    QUEUE events carry only the first MAX_CARDS ids (`q`) and the full length (`n`):
+    the player never draws more, and sending every id at every change made the page
+    grow with (events x queue length), tens of MB on a busy day.
+    """
     end = result.end_time
+    spans = _queue_spans(result.events)
     tickets = {}
     for tid, o in result.outcomes.items():
         t = o.ticket
@@ -39,12 +64,15 @@ def build_payload(result: SimResult, sla: dict) -> dict:
             "agent": o.agent_id,
             "wait": _num(ticket_wait(o, end)),
             "breach": is_breach(o, sla, end),
+            "qs": spans.get(tid, []),
         }
     events = []
     for e in result.events:
         row = {"t": _num(e.time), "k": e.kind, "tid": e.ticket_id, "aid": e.agent_id, "d": e.detail}
         if e.kind == QUEUE:
-            row["q"] = list(e.queue or [])
+            queue = e.queue or []
+            row["q"] = list(queue[:MAX_CARDS])
+            row["n"] = len(queue)
         events.append(row)
     agents = sorted(result.dataset.agents, key=lambda a: _natural_key(a.agent_id))
     return {

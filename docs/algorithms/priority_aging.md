@@ -1,7 +1,7 @@
 # Priority with Aging
 
 ## Idea
-Strict Priority, but waiting tickets slowly gain importance so that nobody starves. Score = weight + waiting minutes x aging_rate. Weights: Critical 1000, High 300, Medium 100, Low 0. Default aging_rate is 2.0 points per minute. The highest score wins; ties go to urgency rank, then arrival, then ticket id.
+Strict Priority, but waiting tickets slowly gain importance so that nobody starves. Score = weight + waiting minutes x aging_rate. Weights: Critical 1000, High 300, Medium 100, Low 0. Default aging_rate is 2.0 points per minute. The highest score wins; ties go to urgency rank, then arrival, then ticket id. Scores are rounded to 9 decimals before comparing, so float noise (~1e-13) cannot break an exact tie.
 
 Like every built-in algorithm, it skips to the first ticket the agent can handle in its own order (skill routing, A14).
 

@@ -29,3 +29,40 @@ def test_render_injects_and_escapes():
 def test_empty_run_payload():
     r = simulate(Dataset([], [make_agent()], [], {}), FIFO(DEFAULT_SLA), SimSettings())
     assert build_payload(r, DEFAULT_SLA)["tickets"] == {}
+
+
+def _long_queue_run():
+    from algorithms.strict_priority import StrictPriority
+    from data.generator import GenParams, generate
+    ds = generate(GenParams(n_tickets=200, n_agents=2, arrival_pattern="bursty", partial_skills=True, seed=5))
+    return simulate(ds, StrictPriority(DEFAULT_SLA), SimSettings())
+
+
+def test_payload_sends_only_the_cards_the_player_draws():   # review fix: payload grew with events x queue length
+    from ui.queue_view import MAX_CARDS
+    r = _long_queue_run()
+    p = build_payload(r, DEFAULT_SLA)
+    full = [e.queue for e in r.events if e.kind == "QUEUE"]
+    sent = [e for e in p["events"] if e["k"] == "QUEUE"]
+    assert max(len(q) for q in full) > MAX_CARDS          # the case that matters
+    assert [e["n"] for e in sent] == [len(q) for q in full]
+    assert [e["q"] for e in sent] == [list(q[:MAX_CARDS]) for q in full]
+
+
+def test_queue_spans_match_full_queues():
+    r = _long_queue_run()
+    p = build_payload(r, DEFAULT_SLA)
+    current = []
+    for i, e in enumerate(r.events):
+        if e.kind == "QUEUE":
+            current = e.queue
+        members = set(current)
+        for tid, t in p["tickets"].items():
+            inside = any(a <= i and (b is None or i < b) for a, b in t["qs"])
+            assert inside == (tid in members), (i, tid)
+
+
+def test_player_max_cards_matches_python():
+    from ui.queue_view import MAX_CARDS
+    m = re.search(r"const MAX_CARDS = (\d+);", PLAYER_PATH.read_text(encoding="utf-8"))
+    assert m and int(m.group(1)) <= MAX_CARDS   # the player must never need more ids than are sent

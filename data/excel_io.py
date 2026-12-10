@@ -27,6 +27,9 @@ CONFIG_SETTINGS_KEYS = ("sla", "skill_routing", "weights", "max_breach")
 WEIGHT_KEYS = ("critical_response", "sla_compliance", "starvation", "fairness", "throughput", "utilisation")
 
 _CLOCK = re.compile(r"^(\d+):(\d{1,2})(?::(\d{1,2}))?$")
+# Excel serial 1 is 1900-01-01 (openpyxl); serials 1..59 sit before Excel's phantom 1900-02-29.
+_EXCEL_EPOCH = dt.datetime(1899, 12, 31)
+_EXCEL_DURATION_LIMIT = dt.datetime(1900, 3, 1)
 
 
 @dataclass
@@ -53,7 +56,12 @@ def parse_time(value) -> float:
     if isinstance(value, dt.timedelta):
         minutes = value.total_seconds() / 60
     elif isinstance(value, dt.datetime):
-        minutes = value.hour * 60 + value.minute + (value.second + value.microsecond / 1e6) / 60
+        if value < _EXCEL_DURATION_LIMIT:
+            # A time cell of 24:00 or more (e.g. a shift ending at 24:00) is read back as a date
+            # in Excel's 1900 epoch; count its whole days instead of dropping them.
+            minutes = (value - _EXCEL_EPOCH).total_seconds() / 60
+        else:
+            minutes = value.hour * 60 + value.minute + (value.second + value.microsecond / 1e6) / 60
     elif isinstance(value, dt.time):
         minutes = value.hour * 60 + value.minute + (value.second + value.microsecond / 1e6) / 60
     elif _is_number(value):
@@ -246,6 +254,11 @@ def _parse_agents(df: pd.DataFrame, report: ValidationReport) -> list:
             skills = frozenset(s.strip().lower() for s in str(raw_skills).split(",") if s.strip())
             if not skills:
                 r.error("skills", "missing value")
+            unknown = sorted(skills - set(CATEGORIES) - {"*"})
+            if unknown:  # a typo such as "billing" would silently leave the agent unable to help
+                report.warnings.append(
+                    f"Agents row {row_no}: unknown skill(s) {', '.join(repr(s) for s in unknown)} "
+                    f"(expected '*' or any of {', '.join(CATEGORIES)})")
         start = r.time("shift_start")
         end = r.time("shift_end")
         if start is not None and end is not None and end <= start:

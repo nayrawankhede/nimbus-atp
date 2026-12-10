@@ -42,7 +42,12 @@ def make_breaks(agents: list, breaks_per_agent: int, break_len: float) -> list:
             start = s + gap * (j + 1) + (i - (n - 1) / 2) * break_len
             start = min(max(start, s), e)
             end = min(start + break_len, e)
-            events.append(AgentEvent(a.agent_id, "break", round(start, 1), round(end, 1)))
+            start, end = round(start, 1), round(end, 1)
+            if end <= start:
+                # With many agents the stagger can push a break past the shift end. A zero-length
+                # break does nothing in the simulation, and the workbook loader rejects it.
+                continue
+            events.append(AgentEvent(a.agent_id, "break", start, end))
     return events
 
 

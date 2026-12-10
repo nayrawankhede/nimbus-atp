@@ -37,7 +37,7 @@ flowchart TD
 ```
 
 ## Complexity
-add_ticket is O(log n). next_ticket is O((s + 1) log n) when s tickets are skipped. Deadlines never change, so a heap is enough. Memory O(n).
+add_ticket is O(log n). next_ticket is O((s + 1) log n) when s tickets are skipped. Deadlines never change, so a heap is enough. Memory O(n). `queue_snapshot` (called after every event, for the player) copies a second list kept in key order, so it is O(n) rather than an O(n log n) sort; keeping that list adds a binary search and a list shift to each add and pick.
 
 ## Strengths
 - Directly targets the SLA, so it tends to give the fewest breaches.

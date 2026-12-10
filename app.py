@@ -83,11 +83,15 @@ def run_algorithm(cls, params: dict, ds: Dataset, settings: dict) -> SimResult:
         )
 
 
-def settings_hash(dataset_label: str, algorithm: str, params: dict, settings: dict) -> str:
-    """Stable hash of everything that changes a run's result (R21)."""
+def settings_hash(dataset_label: str, algorithm: str, params: dict, settings: dict, *extra) -> str:
+    """Stable hash of everything that changes a run's result (R21).
+
+    `max_breach` only matters to the staffing sweep, which passes it in `extra`; leaving it out
+    here keeps a Simulate or Compare result from being flagged stale when only that target moves.
+    """
     blob = json.dumps(
         [dataset_label, algorithm, params, settings["skill_routing"], settings["sla"],
-         settings["weights"], settings["max_breach"]],
+         settings["weights"], *extra],
         sort_keys=True, default=str,
     )
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
@@ -101,6 +105,29 @@ def default_params(cls) -> dict:
     return {spec.name: spec.default for spec in getattr(cls, "params", [])}
 
 
+def fit_params(cls, stored: Optional[dict]) -> dict:
+    """Stored values for the parameters `cls` declares now, clamped to their range; defaults for the rest.
+
+    Algorithms reject unknown or out-of-range parameters, so values kept from before a plugin
+    was edited and reloaded (a renamed parameter, a narrower range) must not reach them.
+    """
+    stored = stored or {}
+    fitted = {}
+    for spec in getattr(cls, "params", []):
+        v = stored.get(spec.name, spec.default)
+        if not _is_real_number(v):
+            v = spec.default
+        v = min(max(v, spec.min), spec.max)
+        fitted[spec.name] = int(round(v)) if spec.type == "int" else float(v)
+    return fitted
+
+
+def _sync_params() -> None:
+    ss = st.session_state
+    for name, cls in ss["algos"].items():
+        ss["params"][name] = fit_params(cls, ss["params"].get(name))
+
+
 # --------------------------------------------------------------------------- session state
 
 
@@ -111,8 +138,7 @@ def _init_state() -> None:
     if "algos" not in ss:
         ss["algos"], ss["plugin_errors"] = discover_algorithms(ALGORITHMS_DIR)
     ss.setdefault("params", {})
-    for name, cls in ss["algos"].items():
-        ss["params"].setdefault(name, default_params(cls))
+    _sync_params()
     ss.setdefault("settings", {
         "skill_routing": True,
         "sla": dict(DEFAULT_SLA),
@@ -247,8 +273,7 @@ def _sidebar() -> None:
                  help="Colour theme for the app, the charts and the queue player.")
     if sb.button("Reload algorithms", key="reload_algos"):
         ss["algos"], ss["plugin_errors"] = discover_algorithms(ALGORITHMS_DIR)
-        for name, cls in ss["algos"].items():
-            ss["params"].setdefault(name, default_params(cls))
+        _sync_params()
     for err in ss["plugin_errors"]:
         sb.error(f"{err.file}: {err.message}")
     sb.caption(f"{len(ss['algos'])} algorithm(s) loaded.")
@@ -271,6 +296,25 @@ def _sidebar() -> None:
         "weights": {k: float(ss[f"sb_w_{k}"]) for k in WEIGHT_KEYS},
         "max_breach": float(ss["sb_max_breach_pct"]) / 100.0,
     }
+
+
+def _algo_multiselect(label: str, key: str) -> list:
+    """Multiselect of every loaded algorithm, all selected by default, kept in step with the list.
+
+    Newer Streamlit keeps a keyed widget's value when its options change, so a plugin added with
+    "Reload algorithms" was never selected and a removed one could linger. New algorithms are
+    added to the selection, removed ones dropped, and the user's other choices kept.
+    """
+    ss = st.session_state
+    names_all = list(ss["algos"])
+    seen = ss.get(key + "__options")
+    if seen != names_all:
+        if seen is None or key not in ss:
+            ss[key] = list(names_all)
+        else:
+            ss[key] = [n for n in ss[key] if n in names_all] + [n for n in names_all if n not in seen]
+        ss[key + "__options"] = names_all
+    return st.multiselect(label, names_all, key=key)
 
 
 # --------------------------------------------------------------------------- Data tab
@@ -443,9 +487,14 @@ def _data_summary(ds: Dataset) -> None:
                      hide_index=True)
 
     try:
-        buf = io.BytesIO()
-        save_workbook(ds, buf, settings=st.session_state["settings"])
-        st.download_button("Download as Excel", data=buf.getvalue(), file_name="nimbusdesk_dataset.xlsx",
+        settings = st.session_state["settings"]
+        sig = json.dumps(settings, sort_keys=True, default=str)
+        cached = st.session_state.get("xlsx_cache")
+        if cached is None or cached[0] is not ds or cached[1] != sig:  # every click reruns the app
+            buf = io.BytesIO()
+            save_workbook(ds, buf, settings=settings)
+            cached = st.session_state["xlsx_cache"] = (ds, sig, buf.getvalue())
+        st.download_button("Download as Excel", data=cached[2], file_name="nimbusdesk_dataset.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            key="download_xlsx")
     except Exception as exc:  # noqa: BLE001
@@ -568,6 +617,8 @@ def tab_simulate() -> None:
     if not algos:
         st.error("No algorithms loaded. Check the sidebar for plugin errors.")
         return
+    if ss.get("sim_algo") not in algos:  # the picked plugin was removed by "Reload algorithms"
+        ss.pop("sim_algo", None)
     name = st.selectbox("Algorithm", list(algos), key="sim_algo")
     cls = algos[name]
     if getattr(cls, "description", ""):
@@ -608,8 +659,7 @@ def tab_compare() -> None:
     if ds is None:
         st.info(NO_DATA_MSG)
         return
-    names_all = list(ss["algos"])
-    names = st.multiselect("Algorithms", names_all, default=names_all, key="compare_algos")
+    names = _algo_multiselect("Algorithms", "compare_algos")
     for n in names:
         st.caption(f"{n}: {_params_caption(ss['params'].get(n, {}))}")
     if st.button("Run comparison", key="run_compare", type="primary"):
@@ -683,14 +733,20 @@ def _erlang_box(ds: Dataset) -> None:
                    f"Criticals within {sla_crit:g} min, while breaks and priority ordering push the other way.")
 
 
+def _sweep_key(names: list, max_agents: int) -> str:
+    ss = st.session_state
+    params = {n: ss["params"].get(n, {}) for n in names}
+    return settings_hash(ss["dataset_label"], "|".join(names), params, ss["settings"],
+                         ss["settings"]["max_breach"], int(max_agents))
+
+
 def tab_staffing() -> None:
     ss = st.session_state
     ds = ss["dataset"]
     if ds is None:
         st.info(NO_DATA_MSG)
         return
-    names_all = list(ss["algos"])
-    names = st.multiselect("Algorithms", names_all, default=names_all, key="sweep_algos")
+    names = _algo_multiselect("Algorithms", "sweep_algos")
     for n in names:
         st.caption(f"{n}: {_params_caption(ss['params'].get(n, {}))}")
     max_agents = st.slider("Max agents", min_value=2, max_value=10, value=8, step=1, key="max_agents")
@@ -709,9 +765,12 @@ def tab_staffing() -> None:
             else:
                 ss["sweep"] = res
                 ss["sweep_meta"] = {"names": list(names), "max_agents": int(max_agents),
-                                    "max_breach": settings["max_breach"]}
+                                    "max_breach": settings["max_breach"],
+                                    "key": _sweep_key(names, max_agents)}
     res, meta = ss["sweep"], ss["sweep_meta"]
     if res is not None and meta is not None:
+        if meta.get("key") != _sweep_key(names, max_agents):
+            st.warning("Settings changed since this sweep: results are out of date — press Run sweep.")
         st.plotly_chart(fig_sweep(res, meta["max_breach"], _theme()), key="fig_sweep")
         for n in meta["names"]:
             if n in res.errors:

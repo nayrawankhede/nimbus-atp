@@ -35,7 +35,7 @@ flowchart TD
 ```
 
 ## Complexity
-add_ticket is O(log n). next_ticket is O(log n) when the top ticket is eligible, and O((s + 1) log n) when s tickets are skipped. Memory O(n).
+add_ticket is O(log n). next_ticket is O(log n) when the top ticket is eligible, and O((s + 1) log n) when s tickets are skipped. Memory O(n). `queue_snapshot` (called after every event, for the player) copies a second list kept in key order, so it is O(n) rather than an O(n log n) sort; keeping that list adds a binary search and a list shift to each add and pick.
 
 ## Strengths
 - Critical tickets are picked up as fast as possible.
