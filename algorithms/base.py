@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import bisect
 import heapq
 import itertools
 import math
@@ -90,19 +91,26 @@ class HeapQueueAlgorithm(QueueAlgorithm):
     ticket id. Heap items are (key, seq, ticket): `seq` is a unique insertion
     counter, so two items with equal keys never fall through to comparing the
     (unorderable) Ticket objects.
+
+    The heap picks the next ticket. A second list holds the same items in
+    sorted order, only so queue_snapshot (called by the engine after every
+    event time) is a plain O(n) copy instead of an O(n log n) sort.
     """
 
     def __init__(self, sla: dict, **params):
         super().__init__(sla, **params)
         self._h = []
         self._seq = itertools.count()
+        self._sorted = []  # the heap's items in (key, seq) order, for queue_snapshot
 
     @abstractmethod
     def _key(self, ticket: Ticket) -> tuple:
         ...
 
     def add_ticket(self, ticket: Ticket, now: float) -> None:
-        heapq.heappush(self._h, (self._key(ticket), next(self._seq), ticket))
+        item = (self._key(ticket), next(self._seq), ticket)
+        heapq.heappush(self._h, item)
+        bisect.insort(self._sorted, item)
 
     def next_ticket(self, agent: Agent, now: float) -> Optional[Ticket]:
         skipped = []
@@ -116,13 +124,17 @@ class HeapQueueAlgorithm(QueueAlgorithm):
                     skipped.append(item)  # never lose a ticket if the check itself fails
                     raise
                 if ok:
-                    found = item[2]
+                    found = item
                     break
                 skipped.append(item)
         finally:
             for item in skipped:
                 heapq.heappush(self._h, item)
-        return found
+        if found is None:
+            return None
+        # (key, seq) is unique, so the search never compares Ticket objects
+        del self._sorted[bisect.bisect_left(self._sorted, found)]
+        return found[2]
 
     def queue_snapshot(self, now: float) -> list:
-        return [item[2] for item in sorted(self._h, key=lambda item: (item[0], item[1]))]
+        return [item[2] for item in self._sorted]

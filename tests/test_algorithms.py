@@ -137,3 +137,19 @@ def test_discovery_does_not_depend_on_current_directory(tmp_path):
             "a, e = discover_algorithms(); print(len(a), len(e))" % str(root))
     out = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True)
     assert out.stdout.split() == ["5", "0"], out.stdout + out.stderr
+
+
+@pytest.mark.parametrize("cls", [StrictPriority, SlaEdf, ShortestJobFirst])
+def test_heap_snapshot_stays_sorted_through_adds_and_picks(cls):   # review fix: snapshot no longer re-sorts
+    import random
+    from engine.models import CATEGORIES, URGENCIES
+    rnd = random.Random(1)
+    a = cls(DEFAULT_SLA)
+    for i in range(300):
+        if rnd.random() < 0.6:
+            a.add_ticket(make_ticket("T%03d" % i, rnd.randint(0, 50), rnd.choice(URGENCIES),
+                                     rnd.choice(CATEGORIES), rnd.randint(1, 30)), i)
+        else:
+            a.next_ticket(make_agent(skills=rnd.sample(CATEGORIES, 2)), i)
+        snap = a.queue_snapshot(i)
+        assert snap == [item[2] for item in sorted(a._h, key=lambda item: (item[0], item[1]))]

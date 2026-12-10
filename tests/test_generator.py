@@ -43,3 +43,10 @@ def test_preset_config_counts_match_contents():
     for name, fn in PRESETS.items():
         ds = fn()
         assert ds.config["n_tickets"] == len(ds.tickets) and ds.config["n_agents"] == len(ds.agents), name
+
+
+def test_breaks_never_zero_length():   # the stagger can push a break past the shift end
+    from data.generator import make_roster
+    for n in (1, 3, 10, 50):
+        _, events = make_roster(n, 0.0, 480.0, 2, 15.0)
+        assert all(e.end_time > e.start_time for e in events)

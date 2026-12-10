@@ -142,7 +142,7 @@ class UrgencyThenShortest(HeapQueueAlgorithm):
         return (URGENCY_RANK[ticket.urgency], ticket.handle_time, ticket.arrival_time, ticket.ticket_id)
 ```
 
-`HeapQueueAlgorithm` already implements `add_ticket`, `next_ticket` (with the `can_handle` filter and removal) and `queue_snapshot`. If your priority depends on `now` (aging, slack to deadline), use plain `QueueAlgorithm` instead, like the worked example below.
+`HeapQueueAlgorithm` already implements `add_ticket`, `next_ticket` (with the `can_handle` filter and removal) and `queue_snapshot`. Its `queue_snapshot` is a cheap copy of an ordered list it keeps up to date, which matters on busy days because the engine calls it after every event. If your priority depends on `now` (aging, slack to deadline), use plain `QueueAlgorithm` instead, like the worked example below.
 
 ## 8. Document your algorithm
 

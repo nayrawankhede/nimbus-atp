@@ -1,4 +1,4 @@
-"""Discrete-event simulation engine. See docs/flowcharts/event_loop.md."""
+"""Discrete-event simulation engine. Rules: docs/02-nimbusdesk-queue-simulator-design.md, sections 5.3 and 6."""
 from __future__ import annotations
 
 import dataclasses
@@ -72,6 +72,7 @@ class _Run:
         for a in dataset.agents:
             view = a if settings.skill_routing else dataclasses.replace(a, skills=frozenset({"*"}))
             self.states[a.agent_id] = AgentState(a, view)
+        self.dispatch_order = [self.states[aid] for aid in sorted(self.states)]  # R2: agent_id order
         self.apply = {
             FINISH: self._apply_finish,
             ABSENCE_END: self._apply_absence_end,
@@ -188,10 +189,10 @@ class _Run:
 
     # -- dispatch ---------------------------------------------------------
     def dispatch(self, now: float) -> None:
-        for agent_id in sorted(self.states):
-            st = self.states[agent_id]
+        for st in self.dispatch_order:
             if not st.available:
                 continue
+            agent_id = st.agent.agent_id
             t0 = perf_counter()
             t = self.algorithm.next_ticket(st.view, now)
             self.decision_seconds.append(perf_counter() - t0)

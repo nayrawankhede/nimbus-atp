@@ -21,8 +21,10 @@ KAGGLE_CREDIT = "Synthetic IT Support Tickets by Muhammad Ahsan (Kaggle, CC BY 4
 DAY_MINUTES = 1440.0
 
 
-def load_kaggle_csv(path=KAGGLE_CSV) -> pd.DataFrame:
+def load_kaggle_csv(path=None) -> pd.DataFrame:
     """Read only the columns the importer needs, with `created_at` as datetime."""
+    if path is None:
+        path = Path(__file__).resolve().parents[1] / KAGGLE_CSV
     return pd.read_csv(path, usecols=KAGGLE_COLUMNS, parse_dates=["created_at"])
 
 

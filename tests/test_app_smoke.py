@@ -65,7 +65,8 @@ def test_theme_switch_sets_streamlit_config_and_back():
         assert not at.exception
         assert config.get_option("theme.base") == "dark"
         assert config.get_option("theme.backgroundColor") == "#1a1b26"
-        assert at.query_params["theme"] == ["tokyo-night"]
+        theme_param = at.query_params["theme"]  # a list in older AppTest, a string in newer
+        assert (theme_param if isinstance(theme_param, list) else [theme_param]) == ["tokyo-night"]
         at.selectbox(key="sb_theme").select("Light").run()
         assert not at.exception and config.get_option("theme.backgroundColor") is None
         assert config.get_option("theme.base") == "light"
@@ -94,3 +95,62 @@ def test_button_click_survives_a_theme_set_by_another_tab():
     finally:
         for key, value in streamlit_options(LIGHT).items():
             config.set_option(key, value)
+
+
+def test_algorithm_pickers_follow_reload():
+    """Review fix: newer Streamlit kept a keyed multiselect's old value, so a reloaded plugin was
+    never selected and a removed one lingered. User choices must survive the update."""
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    at.button(key="load_preset").click().run()
+    good = dict(at.session_state["algos"])
+    at.multiselect(key="compare_algos").unselect("FIFO").run()
+    at.selectbox(key="sim_algo").select("Shortest Job First").run()
+    # "reload": one algorithm removed, one added
+    at.session_state["algos"] = {**{k: v for k, v in good.items() if k != "Shortest Job First"},
+                                 _BrokenInit.name: _BrokenInit}
+    at.run()
+    assert not at.exception
+    picked = at.multiselect(key="compare_algos").value
+    assert _BrokenInit.name in picked and "Shortest Job First" not in picked and "FIFO" not in picked
+    assert _BrokenInit.name in at.multiselect(key="sweep_algos").value
+    assert at.selectbox(key="sim_algo").value in at.session_state["algos"]
+
+
+def test_staffing_sweep_flags_stale_settings():
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    at.button(key="load_preset").click().run()
+    at.slider(key="max_agents").set_value(2).run()
+    at.button(key="run_sweep").click().run()
+    stale = "Settings changed since this sweep"
+    assert not any(stale in w.value for w in at.warning)
+    at.number_input(key="sb_sla_Critical").set_value(20.0).run()
+    assert any(stale in w.value for w in at.warning)
+
+
+def test_staffing_target_does_not_stale_simulate_or_compare():
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    at.button(key="load_preset").click().run()
+    at.button(key="run_sim").click().run()
+    at.button(key="run_compare").click().run()
+    at.number_input(key="sb_max_breach_pct").set_value(10.0).run()
+    assert not any("results are out of date" in w.value and "sweep" not in w.value for w in at.warning)
+
+
+def test_reloaded_param_names_do_not_break_compare():
+    """Algorithms reject unknown or out-of-range parameters, so values kept from before a
+    plugin was edited (a renamed parameter, a narrower range) must be refitted on reload."""
+    from algorithms.base import ParamSpec
+    from algorithms.fifo import FIFO
+
+    class Renamed(FIFO):
+        name = "Tunable"
+        params = [ParamSpec("rate", "float", 1.0, 0.0, 5.0)]
+
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    at.button(key="load_preset").click().run()
+    at.session_state["algos"] = {**dict(at.session_state["algos"]), "Tunable": Renamed}
+    at.session_state["params"] = {**dict(at.session_state["params"]), "Tunable": {"old_rate": 3.0, "rate": 99.0}}
+    at.run()
+    at.button(key="run_compare").click().run()
+    assert "Tunable" not in at.session_state["compare_errors"], at.session_state["compare_errors"]
+    assert at.session_state["params"]["Tunable"] == {"rate": 5.0}

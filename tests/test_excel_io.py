@@ -64,3 +64,39 @@ def test_warnings_for_overlap_and_outside_shift(tmp_path):
                                        dict(agent_id="A1", event_type="break", start_time=590, end_time=620)])
     ds, rep = load_workbook(p)
     assert rep.ok and len(rep.warnings) >= 2
+
+
+def test_time_cells_at_or_past_24h(tmp_path):   # review fix: 24:00 was read as 0, 25:30 as 90
+    import openpyxl
+    assert parse_time(dt.datetime(1900, 1, 1, 0, 0)) == 1440        # Excel serial 1.0 = 24:00
+    assert parse_time(dt.datetime(1900, 1, 1, 1, 30)) == 1530       # 25:30
+    assert parse_time(dt.datetime(2024, 1, 31, 5, 14)) == 314        # a real timestamp keeps its time of day
+    wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Tickets"
+    ws.append(["ticket_id", "arrival_time", "urgency", "category", "handle_time"]); ws.append(["T1", 0.5, "Low", "how_to", 10])
+    ag = wb.create_sheet("Agents"); ag.append(["agent_id", "name", "skills", "shift_start", "shift_end"])
+    ag.append(["A1", "Ann", "*", 0.75, 1.0])                           # 18:00 to 24:00, typed as time cells
+    for cell in ("B2",):
+        ws[cell].number_format = "h:mm"
+    for cell in ("D2", "E2"):
+        ag[cell].number_format = "h:mm"
+    p = tmp_path / "t.xlsx"; wb.save(p)
+    ds, rep = load_workbook(p)
+    assert rep.ok, rep.errors
+    assert (ds.agents[0].shift_start, ds.agents[0].shift_end) == (1080, 1440) and ds.tickets[0].arrival_time == 720
+
+
+def test_unknown_skill_warned(tmp_path):   # review fix: a typo such as "billing" was accepted silently
+    p = tmp_path / "w.xlsx"
+    write(p, [dict(ticket_id="T1", arrival_time=0, urgency="Low", category="billing_problem", handle_time=5)],
+          [dict(agent_id="A1", name="Ann", skills="billing, bug", shift_start=0, shift_end=480)])
+    ds, rep = load_workbook(p)
+    assert rep.ok and any("unknown skill(s) 'billing'" in w for w in rep.warnings)
+    assert ds.agents[0].skills == frozenset({"billing", "bug"})   # still loads, as before
+
+
+def test_generated_day_with_many_agents_round_trips(tmp_path):   # review fix: zero-length breaks were rejected
+    ds = generate(GenParams(n_tickets=50, n_agents=50, breaks_per_agent=1))
+    p = tmp_path / "many.xlsx"; save_workbook(ds, p)
+    back, rep = load_workbook(p)
+    assert rep.ok, rep.errors[:3]
+    assert back.events == ds.events
